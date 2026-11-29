@@ -65,7 +65,7 @@ Linux 需要可用的中文字体，例如 Ubuntu 的 `fonts-noto-cjk`。可通�
 4. 在 Actions 中手动执行 **Render and deploy Kindle dashboard**，确认成功后再等待定时更新。
 5. 图片地址为 Pages 站点地址下的 `dashboard/dashboard.png`；如自定义了 `DASHBOARD_SLUG`，替换相应目录名。
 
-不再需要原项目的 `ICAL_URL` 或 iCloud 日历。工作流每小时第 50 分钟运行，也支持手动执行，以及提交 `dashboard/` 或工作流文件时触发。
+不再需要原项目的 `ICAL_URL` 或 iCloud 日历。工作流每天北京时间 **07:00 和 19:00** 定时运行，使用 UTC 表达式 `0 11,23 * * *`。也支持手动执行，以及提交 `dashboard/` 或工作流文件时触发。
 
 GitHub 定时任务可能延迟；公开仓库连续 60 天没有活动时，定时工作流可能被停用，需在 Actions 中重新启用。免费使用条件以 GitHub 当前规则为准。
 
