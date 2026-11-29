@@ -1,23 +1,20 @@
 #!/usr/bin/env python3
-"""Render the Kindle Rebirth dashboard as a PW3-native grayscale PNG."""
+"""Render the Kindle Rebirth dashboard as a device-sized grayscale PNG."""
 
 from __future__ import annotations
 
 import json
 import os
-import re
 import sys
-import textwrap
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-import recurring_ical_events
-from icalendar import Calendar
+from lunar_python import Solar
 from PIL import Image, ImageDraw, ImageFont
 
 
@@ -27,6 +24,7 @@ BLACK, DARK, MID, LIGHT, WHITE = 0, 55, 120, 215, 255
 
 FONT_REGULAR_CANDIDATES = (
     os.environ.get("DASHBOARD_FONT", ""),
+    str(Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "msyh.ttc"),
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
     "/usr/share/fonts/opentype/noto/NotoSansCJKsc-Regular.otf",
     "/System/Library/Fonts/PingFang.ttc",
@@ -34,6 +32,7 @@ FONT_REGULAR_CANDIDATES = (
 )
 FONT_BOLD_CANDIDATES = (
     os.environ.get("DASHBOARD_FONT_BOLD", ""),
+    str(Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "msyhbd.ttc"),
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
     "/usr/share/fonts/opentype/noto/NotoSansCJKsc-Bold.otf",
     "/System/Library/Fonts/PingFang.ttc",
@@ -74,12 +73,12 @@ WEEKDAYS = "一二三四五六日"
 
 
 @dataclass
-class AgendaItem:
-    start: datetime | date
-    end: datetime | date
-    title: str
-    location: str
-    all_day: bool
+class HolidayPeriod:
+    name: str
+    start: date
+    end: date
+    days: int
+    makeup_days: list[date]
 
 
 def _font_path(candidates: tuple[str, ...]) -> str:
@@ -99,7 +98,8 @@ def font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
 
 def get_json(url: str, params: dict[str, Any], timeout: int = 20) -> dict[str, Any]:
     query = urllib.parse.urlencode(params, doseq=True)
-    request = urllib.request.Request(f"{url}?{query}", headers={"User-Agent": "kindle-rebirth-dashboard/1.0"})
+    request_url = f"{url}?{query}" if query else url
+    request = urllib.request.Request(request_url, headers={"User-Agent": "kindle-rebirth-dashboard/1.0"})
     with urllib.request.urlopen(request, timeout=timeout) as response:
         return json.load(response)
 
@@ -111,7 +111,7 @@ def fetch_weather(place: dict[str, Any]) -> dict[str, Any]:
             "latitude": place["latitude"],
             "longitude": place["longitude"],
             "timezone": place["timezone"],
-            "forecast_days": 4,
+            "forecast_days": 6,
             "current": [
                 "temperature_2m",
                 "apparent_temperature",
@@ -129,72 +129,36 @@ def fetch_weather(place: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-def load_calendar(calendar_tz: ZoneInfo, now: datetime) -> list[AgendaItem]:
-    calendar_bytes: bytes | None = None
-    calendar_file = os.environ.get("ICAL_FILE")
-    calendar_url = os.environ.get("ICAL_URL")
+def holiday_periods(days: list[dict[str, Any]], today: date) -> list[HolidayPeriod]:
+    grouped: dict[tuple[int, str], dict[date, bool]] = {}
+    for day in days:
+        day_date = date.fromisoformat(day["date"])
+        grouped.setdefault((day_date.year, day["name"]), {})[day_date] = day["isOffDay"]
 
-    if calendar_file:
-        calendar_bytes = Path(calendar_file).read_bytes()
-    elif calendar_url:
-        if calendar_url.startswith("webcal://"):
-            calendar_url = "https://" + calendar_url[len("webcal://") :]
-        request = urllib.request.Request(calendar_url, headers={"User-Agent": "kindle-rebirth-dashboard/1.0"})
-        with urllib.request.urlopen(request, timeout=25) as response:
-            calendar_bytes = response.read()
-    else:
-        return []
-
-    cal = Calendar.from_ical(calendar_bytes)
-    calendar_now = now.astimezone(calendar_tz)
-    range_start = datetime.combine(calendar_now.date(), time.min, tzinfo=calendar_tz)
-    range_end = range_start + timedelta(days=8)
-    events = recurring_ical_events.of(cal).between(range_start, range_end)
-    agenda: list[AgendaItem] = []
-    for event in events:
-        raw_start = event.decoded("DTSTART")
-        raw_end = event.decoded("DTEND", default=None)
-        title = str(event.get("SUMMARY", "（无标题）")).strip()
-        location = str(event.get("LOCATION", "")).strip()
-        all_day = isinstance(raw_start, date) and not isinstance(raw_start, datetime)
-
-        if all_day:
-            start_value: datetime | date = raw_start
-            end_value: datetime | date = raw_end or (raw_start + timedelta(days=1))
-        else:
-            if raw_start.tzinfo is None:
-                raw_start = raw_start.replace(tzinfo=calendar_tz)
-            start_value = raw_start.astimezone(calendar_tz)
-            if raw_end is None:
-                raw_end = raw_start + timedelta(hours=1)
-            if raw_end.tzinfo is None:
-                raw_end = raw_end.replace(tzinfo=calendar_tz)
-            end_value = raw_end.astimezone(calendar_tz)
-
-        agenda.append(AgendaItem(start_value, end_value, title, location, all_day))
-
-    def sort_key(item: AgendaItem) -> datetime:
-        if item.all_day:
-            return datetime.combine(item.start, time.min, tzinfo=calendar_tz)
-        return item.start
-
-    return sorted(agenda, key=sort_key)
-
-
-def load_notes(path: Path) -> list[str]:
-    if not path.exists():
-        return []
-    notes: list[str] = []
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#"):
+    periods: list[HolidayPeriod] = []
+    for (_, name), dates in grouped.items():
+        off_days = sorted(day_date for day_date, is_off in dates.items() if is_off)
+        if not off_days or off_days[-1] < today:
             continue
-        line = re.sub(r"^[-*+]\s+", "", line)
-        line = re.sub(r"^\d+[.)]\s+", "", line)
-        line = re.sub(r"[*_`]+", "", line).strip()
-        if line:
-            notes.append(line)
-    return notes[:6]
+        makeup_days = sorted(day_date for day_date, is_off in dates.items() if not is_off)
+        periods.append(HolidayPeriod(name, off_days[0], off_days[-1], len(off_days), makeup_days))
+    return sorted(periods, key=lambda period: period.start)
+
+
+def load_holidays(today: date) -> tuple[list[HolidayPeriod], str]:
+    days: list[dict[str, Any]] = []
+    unavailable_years: list[str] = []
+    for year in (today.year, today.year + 1):
+        try:
+            data = get_json(f"https://cdn.jsdelivr.net/gh/NateScarlet/holiday-cn@master/{year}.json", {})
+            if data.get("year") != year or not isinstance(data.get("days"), list):
+                raise ValueError(f"Invalid holiday data for {year}")
+            days.extend(data["days"])
+        except (OSError, ValueError) as exc:
+            print(f"Holiday data unavailable for {year}: {exc}", file=sys.stderr)
+            unavailable_years.append(str(year))
+    status = f"{'、'.join(unavailable_years)} 年安排尚未收录或暂不可用" if unavailable_years else ""
+    return holiday_periods(days, today), status
 
 
 def text_width(draw: ImageDraw.ImageDraw, text: str, text_font: ImageFont.FreeTypeFont) -> int:
@@ -211,23 +175,6 @@ def fit_text(draw: ImageDraw.ImageDraw, text: str, max_width: int, text_font: Im
     return result.rstrip() + "…"
 
 
-def wrap_text(draw: ImageDraw.ImageDraw, text: str, max_width: int, text_font: ImageFont.FreeTypeFont) -> list[str]:
-    if not text:
-        return []
-    lines: list[str] = []
-    current = ""
-    for char in text:
-        trial = current + char
-        if current and text_width(draw, trial, text_font) > max_width:
-            lines.append(current)
-            current = char
-        else:
-            current = trial
-    if current:
-        lines.append(current)
-    return lines
-
-
 def section_title(draw: ImageDraw.ImageDraw, y: int, title: str, detail: str = "") -> None:
     draw.text((48, y), title, fill=BLACK, font=font(38, True))
     if detail:
@@ -236,155 +183,160 @@ def section_title(draw: ImageDraw.ImageDraw, y: int, title: str, detail: str = "
     draw.line((48, y + 56, WIDTH - 48, y + 56), fill=BLACK, width=3)
 
 
-def draw_header(draw: ImageDraw.ImageDraw, now: datetime, clocks: list[dict[str, str]]) -> None:
+def header_date_label(now: datetime) -> str:
+    lunar = Solar.fromYmd(now.year, now.month, now.day).getLunar()
+    lunar_date = f"{lunar.getYearInGanZhi()}年{lunar.getMonthInChinese()}月{lunar.getDayInChinese()}"
+    return f"{now.month}月{now.day}日星期{WEEKDAYS[now.weekday()]} · {lunar_date}"
+
+
+def draw_header(draw: ImageDraw.ImageDraw, now: datetime) -> None:
     draw.rectangle((0, 0, WIDTH, 174), fill=BLACK)
-    left_date = f"{now.month}月{now.day}日"
-    left_weekday = f"星期{WEEKDAYS[now.weekday()]}"
-    draw.text((44, 21), left_date, fill=WHITE, font=font(58, True))
-    draw.text((48, 96), left_weekday, fill=LIGHT, font=font(30, True))
-
-    start_x, cell_w = 402, 207
-    for index, clock in enumerate(clocks):
-        local_now = now.astimezone(ZoneInfo(clock["timezone"]))
-        x = start_x + index * cell_w
-        draw.text((x, 19), clock["name"], fill=LIGHT, font=font(27, True))
-        draw.text((x, 58), local_now.strftime("%H:%M"), fill=WHITE, font=font(50, True))
-        if index:
-            draw.line((x - 20, 20, x - 20, 125), fill=DARK, width=2)
-
-    shanghai_now = now.astimezone(ZoneInfo("Asia/Shanghai"))
-    snapshot = f"时间快照 · 生成于 {shanghai_now.strftime('%H:%M')}（上海时间）"
-    snapshot_font = font(20, True)
-    snapshot_x = start_x + ((WIDTH - start_x) - text_width(draw, snapshot, snapshot_font)) // 2
-    draw.text((snapshot_x, 139), snapshot, fill=LIGHT, font=snapshot_font)
+    draw.text((WIDTH // 2, 64), header_date_label(now), fill=WHITE, font=font(58, True), anchor="mm")
+    progress = f"第 {now.timetuple().tm_yday} 天 · 第 {now.isocalendar().week} 周"
+    draw.text((WIDTH // 2, 132), progress, fill=LIGHT, font=font(32), anchor="mm")
 
 
-def draw_weather(draw: ImageDraw.ImageDraw, y: int, weather_data: list[tuple[dict[str, Any], dict[str, Any]]]) -> int:
-    section_title(draw, y, "天气", "未来 3 日")
+def solar_term_label(now: datetime) -> str:
+    china_now = now.astimezone(ZoneInfo("Asia/Shanghai"))
+    solar = Solar.fromYmdHms(
+        china_now.year, china_now.month, china_now.day, china_now.hour, china_now.minute, china_now.second
+    )
+    return solar.getLunar().getPrevJieQi().getName()
+
+
+def draw_weather(
+    draw: ImageDraw.ImageDraw,
+    y: int,
+    weather_data: list[tuple[dict[str, Any], dict[str, Any]]],
+    now: datetime,
+) -> int:
+    section_title(draw, y, "天气", "未来 5 日")
     top = y + 70
-    card_gap, card_w, card_h = 22, 477, 267
+    card_gap, card_w, card_h = 22, WIDTH - 96, 340
     for index, (place, data) in enumerate(weather_data):
         x = 48 + index * (card_w + card_gap)
-        draw.rounded_rectangle((x, top, x + card_w, top + card_h), radius=18, outline=BLACK, width=3)
+        draw.rounded_rectangle((x, top, x + card_w, top + card_h), radius=18, outline=LIGHT, width=3)
         current = data["current"]
         daily = data["daily"]
         condition = WEATHER_TEXT.get(int(current["weather_code"]), "未知")
         draw.text((x + 24, top + 14), place["name"], fill=BLACK, font=font(33, True))
         draw.text((x + 22, top + 56), f"{round(current['temperature_2m'])}°", fill=BLACK, font=font(72, True))
-        draw.text((x + 143, top + 74), condition, fill=DARK, font=font(31, True))
+        draw.text((x + 230, top + 64), condition, fill=DARK, font=font(31, True))
         draw.text(
-            (x + 143, top + 116),
+            (x + 230, top + 111),
             f"体感 {round(current['apparent_temperature'])}°  湿度 {round(current['relative_humidity_2m'])}%",
             fill=MID,
-            font=font(21, True),
+            font=font(24, True),
+        )
+        draw.text(
+            (x + card_w - 24, top + 157 / 2),
+            solar_term_label(now),
+            fill=BLACK,
+            font=font(72, True),
+            anchor="rm",
         )
         draw.line((x + 22, top + 157, x + card_w - 22, top + 157), fill=LIGHT, width=2)
-        day_w = (card_w - 44) // 3
-        for day_index in range(1, 4):
+        day_w = (card_w - 44) / 5
+        for day_index in range(1, 6):
             day_date = date.fromisoformat(daily["time"][day_index])
             dx = x + 22 + (day_index - 1) * day_w
-            draw.text((dx, top + 170), f"周{WEEKDAYS[day_date.weekday()]}", fill=DARK, font=font(23, True))
+            center_x = dx + day_w / 2
+            if day_index > 1:
+                draw.line((dx, top + 177, dx, top + 316), fill=LIGHT, width=2)
             draw.text(
-                (dx, top + 205),
+                (center_x, top + 174),
+                f"{day_date.month}/{day_date.day} 周{WEEKDAYS[day_date.weekday()]}",
+                fill=DARK,
+                font=font(23, True),
+                anchor="mt",
+            )
+            daily_condition = WEATHER_TEXT.get(int(daily["weather_code"][day_index]), "未知")
+            draw.text(
+                (center_x, top + 211),
+                fit_text(draw, daily_condition, int(day_w - 20), font(25, True)),
+                fill=DARK,
+                font=font(25, True),
+                anchor="mt",
+            )
+            draw.text(
+                (center_x, top + 250),
                 f"{round(daily['temperature_2m_max'][day_index])}°/{round(daily['temperature_2m_min'][day_index])}°",
                 fill=BLACK,
-                font=font(25, True),
+                font=font(30, True),
+                anchor="mt",
             )
             rain = daily["precipitation_probability_max"][day_index]
-            if rain is not None and rain >= 30:
-                draw.text((dx, top + 235), f"雨 {round(rain)}%", fill=MID, font=font(20, True))
+            rain_label = f"降水 {round(rain)}%" if rain is not None else "降水 —"
+            draw.text((center_x, top + 295), rain_label, fill=MID, font=font(20, True), anchor="mt")
     return top + card_h
 
 
-def agenda_label(item: AgendaItem, now: datetime, calendar_tz: ZoneInfo) -> tuple[str, str]:
-    item_date = item.start if item.all_day else item.start.date()
-    calendar_date = now.astimezone(calendar_tz).date()
-    if item_date == calendar_date:
-        day = "今天"
-    elif item_date == calendar_date + timedelta(days=1):
-        day = "明天"
-    else:
-        day = f"{item_date.month}/{item_date.day} 周{WEEKDAYS[item_date.weekday()]}"
-    when = "全天" if item.all_day else item.start.strftime("%H:%M")
-    return day, when
-
-
-def draw_agenda(
+def draw_holidays(
     draw: ImageDraw.ImageDraw,
     y: int,
-    agenda: list[AgendaItem],
-    now: datetime,
-    calendar_tz: ZoneInfo,
+    holidays: list[HolidayPeriod],
+    today: date,
+    status: str,
 ) -> int:
-    section_title(draw, y, "日程", "未来 7 天 · 上海时间")
+    section_title(draw, y, "中国节假日", "已公布放假及调休安排")
     row_y = y + 70
-    if not agenda:
-        draw.text((55, row_y + 28), "暂无日程，或尚未设置 ICAL_URL", fill=MID, font=font(27))
-        return row_y + 92
+    if not holidays:
+        draw.text((55, row_y + 20), "暂无已收录的后续假期", fill=MID, font=font(27))
+        row_y += 65
 
-    for index, item in enumerate(agenda[:6]):
-        day, when = agenda_label(item, now, calendar_tz)
-        draw.text((54, row_y + 5), day, fill=DARK, font=font(25, True))
-        draw.text((54, row_y + 40), when, fill=MID, font=font(23, True))
-        draw.line((174, row_y + 3, 174, row_y + 69), fill=BLACK if index == 0 else LIGHT, width=3)
-        title = fit_text(draw, item.title, 805, font(30, True))
-        draw.text((197, row_y + 3), title, fill=BLACK, font=font(30, True))
-        if item.location:
-            location = fit_text(draw, item.location, 805, font(22, True))
-            draw.text((197, row_y + 43), location, fill=MID, font=font(22, True))
-        if index < min(len(agenda), 6) - 1:
-            draw.line((48, row_y + 82, WIDTH - 48, row_y + 82), fill=LIGHT, width=2)
-        row_y += 88
-    return row_y
+    visible_holidays = holidays[:7]
+    for index, holiday in enumerate(visible_holidays):
+        draw.text((54, row_y + 4), holiday.name, fill=BLACK, font=font(31, True))
+        date_label = f"{holiday.start.year}年{holiday.start.month}月{holiday.start.day}日"
+        if holiday.end != holiday.start:
+            date_label += f"—{holiday.end.month}月{holiday.end.day}日"
+        date_label += f" · {holiday.days}天"
+        draw.text((230, row_y + 8), date_label, fill=DARK, font=font(25, True))
+        countdown = f"还有 {(holiday.start - today).days} 天" if holiday.start > today else "假期中"
+        draw.text((WIDTH - 48, row_y + 8), countdown, fill=DARK, font=font(25, True), anchor="rt")
+        makeup_label = "无需补班"
+        if holiday.makeup_days:
+            makeup_label = "补班：" + "、".join(
+                f"{day.month}月{day.day}日（周{WEEKDAYS[day.weekday()]}）" for day in holiday.makeup_days
+            )
+        draw.text((230, row_y + 47), makeup_label, fill=MID, font=font(22))
+        if index < len(visible_holidays) - 1:
+            draw.line((48, row_y + 83, WIDTH - 48, row_y + 83), fill=LIGHT, width=2)
+        row_y += 89
 
-
-def draw_notes(draw: ImageDraw.ImageDraw, y: int, notes: list[str]) -> int:
-    section_title(draw, y, "备忘")
-    row_y = y + 68
-    if not notes:
-        draw.text((55, row_y + 10), "notes.md 目前为空", fill=MID, font=font(30, True))
-        return row_y + 55
-    body_font = font(28, True)
-    for note in notes[:5]:
-        lines = wrap_text(draw, note, 910, body_font)[:2]
-        draw.ellipse((55, row_y + 13, 66, row_y + 24), fill=BLACK)
-        for line_index, line in enumerate(lines):
-            draw.text((84, row_y + line_index * 33), line, fill=BLACK, font=body_font)
-        row_y += max(44, len(lines) * 37 + 8)
-        if row_y > HEIGHT - 55:
-            break
+    if status:
+        draw.text((54, row_y + 8), status, fill=MID, font=font(23))
     return row_y
 
 
 def main() -> int:
     config = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
     display_tz = ZoneInfo(config["display_timezone"])
-    calendar_tz = ZoneInfo(config.get("calendar_timezone", config["display_timezone"]))
     now = datetime.now(timezone.utc).astimezone(display_tz)
 
     weather_data: list[tuple[dict[str, Any], dict[str, Any]]] = []
     for place in config["weather"]:
         weather_data.append((place, fetch_weather(place)))
-    agenda = load_calendar(calendar_tz, now)
-    notes = load_notes(ROOT / "notes.md")
+    holidays, holiday_status = load_holidays(now.date())
 
     image = Image.new("L", (WIDTH, HEIGHT), WHITE)
     draw = ImageDraw.Draw(image)
-    draw_header(draw, now, config["clocks"])
-    weather_bottom = draw_weather(draw, 201, weather_data)
-    agenda_bottom = draw_agenda(draw, weather_bottom + 29, agenda, now, calendar_tz)
-    notes_y = max(1056, agenda_bottom + 18)
-    draw_notes(draw, notes_y, notes)
+    draw_header(draw, now)
+    weather_bottom = draw_weather(draw, 201, weather_data, now)
+    draw_holidays(draw, weather_bottom + 29, holidays, now.date(), holiday_status)
 
     shanghai_generated = now.astimezone(ZoneInfo("Asia/Shanghai"))
     generated = shanghai_generated.strftime("数据生成于 %m-%d %H:%M（上海时间）")
-    footer_font = font(22, True)
+    footer_font = font(23)
+    draw.text((48, HEIGHT - 34), "数据：Open-Meteo · holiday-cn", fill=MID, font=footer_font)
     draw.text((WIDTH - 48 - text_width(draw, generated, footer_font), HEIGHT - 34), generated, fill=MID, font=footer_font)
 
     output_dir = Path(os.environ.get("OUTPUT_DIR", ROOT.parent / "public"))
     slug = os.environ.get("DASHBOARD_SLUG", "preview").strip("/") or "preview"
     output = output_dir / slug / "dashboard.png"
     output.parent.mkdir(parents=True, exist_ok=True)
+    output_size = tuple(config.get("output_size", (WIDTH, HEIGHT)))
+    image = image.resize(output_size, Image.Resampling.LANCZOS)
     image.save(output, format="PNG", optimize=True)
     print(output)
     return 0
