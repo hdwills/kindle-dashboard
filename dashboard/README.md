@@ -9,7 +9,7 @@ dashboard/
   requirements.txt       Python 依赖
 .github/workflows/
   deploy-dashboard.yml   定时生成并部署到 GitHub Pages
-docs/preview.png         已确认布局的示例快照
+docs/preview.png         大字布局的示例快照
 preview.ps1              Windows 本地预览入口
 ```
 
@@ -19,11 +19,11 @@ preview.ps1              Windows 本地预览入口
 
 `config.json` 中：
 
-- `display_timezone`：顶部日期和年度天数、ISO 周数所用时区，默认为 `Asia/Shanghai`。
+- `display_timezone`：顶部日期及假期倒计时所用时区，默认为 `Asia/Shanghai`。
 - `output_size`：输出像素尺寸，PW2 竖屏为 `[758, 1024]`。
 - `weather`：单个地区的列表；修改其 `name`、`latitude`、`longitude` 和 `timezone` 可更换地区。
 
-绘制时保持已确认的 1072 × 1448 布局，导出时使用 Lanczos 缩放为设备尺寸。当前节气以中国标准时间的实际交节时刻切换。
+按 PW2 原生 758 × 1024 尺寸绘制，使用黑字白底和大字号月日、温度，减少小字和灰色装饰。只有配置其他输出尺寸时才使用 Lanczos 缩放。当前节气以中国标准时间的实际交节时刻切换。
 
 ## 本地运行
 
@@ -49,9 +49,9 @@ Linux 需要可用的中文字体，例如 Ubuntu 的 `fonts-noto-cjk`。可通�
 
 ## 数据来源
 
-- 天气：[Open-Meteo](https://open-meteo.com/)，包括当前天气和从明天起的五日预报。请求失败时停止生成，避免把虚构数据作为实时天气。
+- 天气：[Open-Meteo](https://open-meteo.com/)，包括当前天气、今日高低温与降水概率，以及明天、后天的天气和高低温。请求失败时停止生成，避免把虚构数据作为实时天气。
 - 农历与节气：`lunar_python` 本地计算，不需要 API Key。
-- 节假日：[holiday-cn](https://github.com/NateScarlet/holiday-cn) 对国务院通知的整理，通过 jsDelivr 获取当年和次年的数据。合并同名假期后显示最多七个未结束假期，包括补班日期。尚未收录或无法获取的年份会在画面上提示。
+- 节假日：[holiday-cn](https://github.com/NateScarlet/holiday-cn) 对国务院通知的整理，通过 jsDelivr 获取当年和次年的数据。合并同名假期后，只显示最近一个未结束假期、放假日期、天数和倒计时。未来七天内（含当天）有补班时，单独突出显示最近一次补班日期；假期结束后的补班也会保留。尚未收录或无法获取的年份会在画面上提示。
 
 数据授权和上游项目的许可状态见[第三方来源说明](../THIRD_PARTY_NOTICES.md)。
 
