@@ -1,6 +1,6 @@
 # Kindle PW2 桌面看板
 
-基于 [freicheung/kindle-rebirth-dashboard](https://github.com/freicheung/kindle-rebirth-dashboard) 修改，适配 Kindle Paperwhite 2（Kindle 第 6 代）。当前版本已通过该设备的静态图片预览验证，自动下载和刷新程序尚未安装到设备。
+基于 [freicheung/kindle-rebirth-dashboard](https://github.com/freicheung/kindle-rebirth-dashboard) 修改，适配 Kindle Paperwhite 2（Kindle 第 6 代）。当前版本提供 KOReader 自动下载与定时唤醒插件，已通过设备图片预览、定时唤醒、联网取图及更新后自动休眠验证。
 
 ## 看板内容
 
@@ -78,6 +78,8 @@ https://geocoding-api.open-meteo.com/v1/search?name=Beijing&count=5&language=zh&
 修改 `dashboard/config.json` 可调整城市坐标、时区和输出分辨率。当前布局支持一个天气地区。
 
 GitHub Actions 可以定时生成图片并发布到 GitHub Pages，无需家中常开电脑。配置步骤、项目结构及 Kindle 静态预览方法见 [运行说明](dashboard/README.md)。
+
+设备端安装及 90 秒唤醒测试见 [Kindle 自动刷新说明](kindle/README.md)。
 
 ## 来源与授权
 
