@@ -159,6 +159,10 @@ def text_width(draw: ImageDraw.ImageDraw, text: str, text_font: ImageFont.FreeTy
     return box[2] - box[0]
 
 
+def ink_box(draw: ImageDraw.ImageDraw, text: str, text_font: ImageFont.FreeTypeFont) -> tuple[int, int, int, int]:
+    return draw.textbbox((0, 0), text, font=text_font)
+
+
 def fitted_font(
     draw: ImageDraw.ImageDraw, text: str, size: int, max_width: int, bold: bool = False
 ) -> ImageFont.FreeTypeFont:
@@ -183,19 +187,37 @@ def draw_header(draw: ImageDraw.ImageDraw, now: datetime) -> None:
         (WIDTH - MARGIN, 29), f"星期{WEEKDAYS[now.weekday()]}",
         fill=BLACK, font=font(44, True), anchor="rt",
     )
-    date_label = f"{now.month:02d} / {now.day:02d}"
-    draw.text(
-        (WIDTH // 2, 105), date_label, fill=BLACK,
-        font=fitted_font(draw, date_label, 154, WIDTH - MARGIN * 2, True), anchor="mt",
-    )
+    month_text = f"{now.month:02d}"
+    day_text = f"{now.day:02d}"
+    slash_text = "/"
+    num_font = font(154, True)
+    slash_font = font(102)
+    m_box = ink_box(draw, month_text, num_font)
+    d_box = ink_box(draw, day_text, num_font)
+    s_box = ink_box(draw, slash_text, slash_font)
+    gap = 26
+    m_w = m_box[2] - m_box[0]
+    d_w = d_box[2] - d_box[0]
+    s_w = s_box[2] - s_box[0]
+    total_w = m_w + gap + s_w + gap + d_w
+    start_x = (WIDTH - total_w) // 2
+    num_top_y = 114
+    num_origin_y = num_top_y - min(m_box[1], d_box[1])
+    num_center_y = num_origin_y + (min(m_box[1], d_box[1]) + max(m_box[3], d_box[3])) / 2
+    slash_origin_y = round(num_center_y - (s_box[1] + s_box[3]) / 2)
+
+    draw.text((start_x - m_box[0], num_origin_y), month_text, fill=BLACK, font=num_font)
+    draw.text((start_x + m_w + gap - s_box[0], slash_origin_y), slash_text, fill=BLACK, font=slash_font)
+    draw.text((start_x + m_w + gap + s_w + gap - d_box[0], num_origin_y), day_text, fill=BLACK, font=num_font)
+
     lunar = Solar.fromYmd(now.year, now.month, now.day).getLunar()
     lunar_label = f"农历{lunar.getMonthInChinese()}月{lunar.getDayInChinese()} · {solar_term_label(now)}"
-    draw.text((WIDTH // 2, 251), lunar_label, fill=BLACK, font=font(32), anchor="mt")
+    draw.text((WIDTH // 2, 250), lunar_label, fill=BLACK, font=font(32), anchor="mt")
     draw.line((MARGIN, 304, WIDTH - MARGIN, 304), fill=BLACK, width=4)
 
 
 def temperature_range(daily: dict[str, Any], index: int) -> str:
-    return f"{round(daily['temperature_2m_min'][index])}°—{round(daily['temperature_2m_max'][index])}°"
+    return f"{round(daily['temperature_2m_min'][index])}°–{round(daily['temperature_2m_max'][index])}°"
 
 
 def draw_weather(
@@ -205,43 +227,56 @@ def draw_weather(
     place, data = weather_data[0]
     current, daily = data["current"], data["daily"]
     draw.text(
-        (MARGIN, 333), place["name"], fill=BLACK,
+        (MARGIN, 332), place["name"], fill=BLACK,
         font=fitted_font(draw, place["name"], 32, WIDTH - MARGIN * 2), anchor="lt",
     )
-    temperature = f"{round(current['temperature_2m'])}°"
-    draw.text(
-        (MARGIN - 5, 390), temperature, fill=BLACK,
-        font=fitted_font(draw, temperature, 158, 350, True), anchor="lt",
-    )
+    temp_num = f"{round(current['temperature_2m'])}"
+    temp_font = fitted_font(draw, temp_num, 158, 300, True)
+    deg_font = font(round(temp_font.size * 0.56))
+    t_box = ink_box(draw, temp_num, temp_font)
+    deg_box = ink_box(draw, "°", deg_font)
+    temp_top_y = 398
+    temp_origin_x = MARGIN - t_box[0]
+    temp_origin_y = temp_top_y - t_box[1]
+    deg_origin_x = MARGIN + (t_box[2] - t_box[0]) + 6 - deg_box[0]
+    deg_origin_y = temp_top_y - 4 - deg_box[1]
+    draw.text((temp_origin_x, temp_origin_y), temp_num, fill=BLACK, font=temp_font)
+    draw.text((deg_origin_x, deg_origin_y), "°", fill=BLACK, font=deg_font)
+
     condition = WEATHER_TEXT.get(int(current["weather_code"]), "未知")
-    draw.text(
-        (WIDTH - MARGIN, 392), condition, fill=BLACK,
-        font=fitted_font(draw, condition, 56, 306, True), anchor="rt",
-    )
+    cond_font = fitted_font(draw, condition, 58, 306, True)
+    cond_box = ink_box(draw, condition, cond_font)
+    draw.text((WIDTH - MARGIN - cond_box[2], temp_top_y - cond_box[1]), condition, fill=BLACK, font=cond_font)
+
     today_range = f"今日 {temperature_range(daily, 0)}"
-    draw.text(
-        (WIDTH - MARGIN, 478), today_range, fill=BLACK,
-        font=fitted_font(draw, today_range, 34, 306, True), anchor="rt",
-    )
+    range_font = fitted_font(draw, today_range, 34, 306, True)
+    range_box = ink_box(draw, today_range, range_font)
+    temp_bottom_y = temp_origin_y + t_box[3]
+    draw.text((WIDTH - MARGIN - range_box[2], temp_bottom_y - range_box[3]), today_range, fill=BLACK, font=range_font)
+
     apparent = f"体感 {round(current['apparent_temperature'])}°"
     rain = daily["precipitation_probability_max"][0]
     rain_label = f"今日降水 {round(rain)}%" if rain is not None else "今日降水 —"
-    draw.text((MARGIN, 550), apparent, fill=BLACK, font=font(30), anchor="lt")
-    draw.text((WIDTH - MARGIN, 550), rain_label, fill=BLACK, font=font(30), anchor="rt")
+    draw.text((MARGIN, 548), apparent, fill=BLACK, font=font(30), anchor="lt")
+    draw.text((WIDTH - MARGIN, 548), rain_label, fill=BLACK, font=font(30), anchor="rt")
+
     for day_index, label in enumerate(("明天", "后天"), start=1):
-        row_top = 619 + (day_index - 1) * 75
-        condition = WEATHER_TEXT.get(int(daily["weather_code"][day_index]), "未知")
-        draw.text((MARGIN, row_top), label, fill=BLACK, font=font(38, True), anchor="lt")
-        draw.text(
-            (190, row_top + 3), condition, fill=BLACK,
-            font=fitted_font(draw, condition, 36, 218, True), anchor="lt",
-        )
+        row_mid = 638 + (day_index - 1) * 74
+        day_font = font(36)
+        cond_text = WEATHER_TEXT.get(int(daily["weather_code"][day_index]), "未知")
+        row_cond_font = fitted_font(draw, cond_text, 36, 218)
         forecast_range = temperature_range(daily, day_index)
-        draw.text(
-            (WIDTH - MARGIN, row_top), forecast_range, fill=BLACK,
-            font=fitted_font(draw, forecast_range, 42, 290, True), anchor="rt",
-        )
-    draw.line((MARGIN, 757, WIDTH - MARGIN, 757), fill=BLACK, width=4)
+        forecast_font = fitted_font(draw, forecast_range, 42, 290, True)
+
+        day_box = ink_box(draw, label, day_font)
+        row_cond_box = ink_box(draw, cond_text, row_cond_font)
+        fc_box = ink_box(draw, forecast_range, forecast_font)
+
+        draw.text((MARGIN - day_box[0], round(row_mid - (day_box[1] + day_box[3]) / 2)), label, fill=BLACK, font=day_font)
+        draw.text((170 - row_cond_box[0], round(row_mid - (row_cond_box[1] + row_cond_box[3]) / 2)), cond_text, fill=BLACK, font=row_cond_font)
+        draw.text((WIDTH - MARGIN - fc_box[2], round(row_mid - (fc_box[1] + fc_box[3]) / 2)), forecast_range, fill=BLACK, font=forecast_font)
+
+    draw.line((MARGIN, 756, WIDTH - MARGIN, 756), fill=BLACK, width=4)
 
 
 def draw_holidays(
@@ -255,22 +290,33 @@ def draw_holidays(
         draw.text((MARGIN, 798), "暂无后续假期安排", fill=BLACK, font=font(38, True), anchor="lt")
     else:
         title = f"距{holiday.name}" if holiday.start > today else f"{holiday.name}假期中"
-        draw.text(
-            (MARGIN, 800), title, fill=BLACK,
-            font=fitted_font(draw, title, 48, 370, True), anchor="lt",
-        )
+        title_font = fitted_font(draw, title, 48, 370, True)
+        title_box = ink_box(draw, title, title_font)
         if holiday.start > today:
-            countdown = f"{(holiday.start - today).days} 天"
-            draw.text(
-                (WIDTH - MARGIN, 785), countdown, fill=BLACK,
-                font=fitted_font(draw, countdown, 80, 286, True), anchor="rt",
-            )
+            days_str = str((holiday.start - today).days)
+            unit_str = "天"
+            unit_font = font(36)
+            unit_box = ink_box(draw, unit_str, unit_font)
+            unit_gap = 10
+            max_days_w = 286 - (unit_box[2] - unit_box[0]) - unit_gap
+            days_font = fitted_font(draw, days_str, 88, max_days_w, True)
+            days_box = ink_box(draw, days_str, days_font)
+
+            baseline_bottom = 852
+            unit_x = WIDTH - MARGIN - unit_box[2]
+            days_x = WIDTH - MARGIN - (unit_box[2] - unit_box[0]) - unit_gap - days_box[2]
+            draw.text((MARGIN - title_box[0], baseline_bottom - title_box[3]), title, fill=BLACK, font=title_font)
+            draw.text((days_x, baseline_bottom - days_box[3]), days_str, fill=BLACK, font=days_font)
+            draw.text((unit_x, baseline_bottom - unit_box[3]), unit_str, fill=BLACK, font=unit_font)
+        else:
+            draw.text((MARGIN - title_box[0], 796 - title_box[1]), title, fill=BLACK, font=title_font)
+
         date_label = f"{holiday.start.year}.{holiday.start.month:02d}.{holiday.start.day:02d}"
         if holiday.end != holiday.start:
-            date_label += f"—{holiday.end.month:02d}.{holiday.end.day:02d}"
+            date_label += f"–{holiday.end.month:02d}.{holiday.end.day:02d}"
         date_label += f" · 休 {holiday.days} 天"
         draw.text(
-            (MARGIN, 875), date_label, fill=BLACK,
+            (MARGIN, 878), date_label, fill=BLACK,
             font=fitted_font(draw, date_label, 30, WIDTH - MARGIN * 2), anchor="lt",
         )
 
@@ -282,13 +328,13 @@ def draw_holidays(
         label = "今天" if makeup_day == today else f"{makeup_day.month}月{makeup_day.day}日"
         reminder = f"补班提醒：{label} 星期{WEEKDAYS[makeup_day.weekday()]}"
         draw.text(
-            (MARGIN, 919), reminder, fill=BLACK,
-            font=fitted_font(draw, reminder, 32, WIDTH - MARGIN * 2, True), anchor="lt",
+            (MARGIN, 922), reminder, fill=BLACK,
+            font=fitted_font(draw, reminder, 30, WIDTH - MARGIN * 2, True), anchor="lt",
         )
     if status:
         draw.text(
-            (MARGIN, 958), status, fill=BLACK,
-            font=fitted_font(draw, status, 20, WIDTH - MARGIN * 2), anchor="lt",
+            (MARGIN, 956), status, fill=BLACK,
+            font=fitted_font(draw, status, 18, WIDTH - MARGIN * 2), anchor="lt",
         )
 
 
@@ -310,8 +356,9 @@ def main() -> int:
 
     shanghai_generated = now.astimezone(ZoneInfo("Asia/Shanghai"))
     generated = shanghai_generated.strftime("%m-%d %H:%M 更新 · 上海时间")
-    draw.text((MARGIN, HEIGHT - 21), "Open-Meteo · holiday-cn", fill=BLACK, font=font(18), anchor="lb")
-    draw.text((WIDTH - MARGIN, HEIGHT - 21), generated, fill=BLACK, font=font(20), anchor="rb")
+    draw.line((MARGIN, HEIGHT - 54, WIDTH - MARGIN, HEIGHT - 54), fill=BLACK, width=1)
+    draw.text((MARGIN, HEIGHT - 20), "Open-Meteo · holiday-cn", fill=BLACK, font=font(18), anchor="lb")
+    draw.text((WIDTH - MARGIN, HEIGHT - 20), generated, fill=BLACK, font=font(20), anchor="rb")
 
     output_dir = Path(os.environ.get("OUTPUT_DIR", ROOT.parent / "public"))
     slug = os.environ.get("DASHBOARD_SLUG", "preview").strip("/") or "preview"
