@@ -100,7 +100,7 @@ def font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
 def get_json(url: str, params: dict[str, Any], timeout: int = 20) -> dict[str, Any]:
     query = urllib.parse.urlencode(params, doseq=True)
     request_url = f"{url}?{query}" if query else url
-    request = urllib.request.Request(request_url, headers={"User-Agent": "kindle-rebirth-dashboard/1.0"})
+    request = urllib.request.Request(request_url, headers={"User-Agent": "kindle-dashboard/1.0"})
     with urllib.request.urlopen(request, timeout=timeout) as response:
         return json.load(response)
 

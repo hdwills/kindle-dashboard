@@ -1,3 +1,3 @@
 return {
-    url = "https://hdwills.github.io/kindle-rebirth-dashboard/dashboard/dashboard.png",
+    url = "https://hdwills.github.io/kindle-dashboard/dashboard/dashboard.png",
 }
