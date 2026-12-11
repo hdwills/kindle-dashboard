@@ -11,15 +11,19 @@ base = Path(__file__).resolve().parents[1]
 lua = LuaRuntime(encoding=None, unpack_returned_tuples=True)
 logic_path = (base / 'kindle/dashboard.koplugin/logic.lua').as_posix().encode()
 logic = lua.eval(b'dofile')(logic_path)
+lua.globals().Logic = logic
 import datetime
 for text, expected in [
-    ('2026-11-29T00:00:00+08:00', '2026-11-29T06:00:00+08:00'),
-    ('2026-11-29T05:59:59+08:00', '2026-11-29T06:00:00+08:00'),
-    ('2026-11-29T06:00:00+08:00', '2026-11-30T06:00:00+08:00'),
-    ('2026-11-29T12:00:00+08:00', '2026-11-30T06:00:00+08:00'),
-    ('2026-11-29T23:59:59+08:00', '2026-11-30T06:00:00+08:00'),
-    ('2026-11-30T22:00:00+00:00', '2026-12-02T06:00:00+08:00'),
-    ('2026-12-31T23:59:59+08:00', '2027-01-01T06:00:00+08:00'),
+    ('2026-11-29T00:00:00+08:00', '2026-11-29T06:10:00+08:00'),
+    ('2026-11-29T06:09:59+08:00', '2026-11-29T06:10:00+08:00'),
+    ('2026-11-29T06:10:00+08:00', '2026-11-29T12:10:00+08:00'),
+    ('2026-11-29T12:09:59+08:00', '2026-11-29T12:10:00+08:00'),
+    ('2026-11-29T12:10:00+08:00', '2026-11-29T18:10:00+08:00'),
+    ('2026-11-29T18:09:59+08:00', '2026-11-29T18:10:00+08:00'),
+    ('2026-11-29T18:10:00+08:00', '2026-11-30T06:10:00+08:00'),
+    ('2026-11-29T23:59:59+08:00', '2026-11-30T06:10:00+08:00'),
+    ('2026-11-30T22:09:59+00:00', '2026-12-01T06:10:00+08:00'),
+    ('2026-12-31T23:59:59+08:00', '2027-01-01T06:10:00+08:00'),
 ]:
     assert logic.nextUpdate(datetime.datetime.fromisoformat(text).timestamp()) == datetime.datetime.fromisoformat(expected).timestamp()
 png = (base / 'docs/preview.png').read_bytes()
@@ -181,7 +185,8 @@ assert(Device.wakeup_mgr.tasks[client.rtc])
 Device.screen_saver_mode=true; client.rtc(); assert(client.alarm_due and Device.toggles==1)
 Device.screen_saver_mode=false; client:onResume(); client.resume_timer()
 client.transfer_timer()
-assert(not client.alarm_due and client.retry_count==1)
+assert(not client.alarm_due)
+assert(client.next_epoch==Logic.nextUpdate(os.time()))
 client:controls()
 local dismissed=client.dialog
 assert(dismissed)
@@ -193,6 +198,7 @@ client.sleep_timer()
 assert(Device.toggles==toggles+1)
 Net.connected=false; client:update(); assert(client.busy)
 client.connect_timeout(); assert(not client.busy)
+assert(client.next_epoch==Logic.nextUpdate(os.time()))
 local late=Net.callback; late(); assert(not client.busy)
 client:controls()
 local visible=client.dialog

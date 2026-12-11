@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "kindle-dashboard-scheduler",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-11",
+  "workers_dev": false,
+  "preview_urls": false,
+  "triggers": {
+    // UTC 22:00/04:00/10:00 = Asia/Shanghai 06:00/12:00/18:00.
+    "crons": ["0 4,10,22 * * *"]
+  },
+  "vars": {
+    "GITHUB_OWNER": "hdwills",
+    "GITHUB_REPO": "kindle-dashboard",
+    "GITHUB_WORKFLOW": "deploy-dashboard.yml",
+    "GITHUB_REF": "main"
+  },
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1
+  }
+}

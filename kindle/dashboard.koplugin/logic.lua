@@ -3,7 +3,8 @@ local M = {}
 -- Fixed UTC+8: device timezone settings do not affect the Beijing schedule.
 function M.nextUpdate(now)
     local day = math.floor((now + 28800) / 86400) * 86400 - 28800
-    for _, offset in ipairs({21600, 108000}) do
+    -- Beijing 06:10 / 12:10 / 18:10, followed by next day's 06:10.
+    for _, offset in ipairs({22200, 43800, 65400, 108600}) do
         if day + offset > now then return day + offset end
     end
 end

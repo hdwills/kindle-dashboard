@@ -6,12 +6,6 @@ on:
     paths:
       - "dashboard/**"
       - ".github/workflows/deploy-dashboard.yml"
-  schedule:
-    - cron: "22 17 * * *"
-    - cron: "28 18 * * *"
-    - cron: "43 19 * * *"
-    - cron: "52 20 * * *"
-    - cron: "18 21 * * *"
   workflow_dispatch:
 
 permissions:

@@ -161,7 +161,6 @@ function Dashboard:start()
     self:log("Dashboard started; IPv4 transport v3; power=" .. self:powerState())
     self:showImage()
     self:arm(logic.nextUpdate(os.time()))
-    self.retry_count = 0
     self:update()
 end
 
@@ -267,13 +266,7 @@ function Dashboard:finish(success, message)
     self.state:saveSetting("last_result", tostring(message)); self.state:flush()
     if not self.active then return end
     if success then self:showImage() end
-    if (not success or message=="unchanged") and (self.retry_count or 0)<6 then
-        self.retry_count=(self.retry_count or 0)+1
-        self:arm(math.min(os.time()+600, logic.nextUpdate(os.time())))
-    else
-        self.retry_count=0
-        self:arm(logic.nextUpdate(os.time()))
-    end
+    self:arm(logic.nextUpdate(os.time()))
     UIManager:scheduleIn(8, self.sleep_timer)
 end
 
@@ -314,7 +307,7 @@ function Dashboard:controls()
             if self.active then UIManager:scheduleIn(8, self.sleep_timer) end
         end,
         buttons={
-            {{text="立即更新", callback=function() close(); self.retry_count=0; self:update() end}},
+            {{text="立即更新", callback=function() close(); self:update() end}},
             {{text="测试 90 秒后唤醒", callback=function()
                 close(); self:arm(os.time()+90); UIManager:scheduleIn(2, self.sleep_timer)
             end}},
